@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+from arisechan.services.openai_client import MODEL_OPTIONS
 
 DEFAULT_PERSONA = (
     "Ты Arise — самостоятельный AI-компаньон. Общайся тепло и заботливо, "
@@ -24,6 +25,7 @@ DEFAULT_PREFERENCES = {
     "animate_on_click": True,
     "greet_on_start": True,
     "ai_provider": "ollama",
+    "openai_model": "auto",
     "ollama_model": "qwen3:1.7b",
     "communication_style": DEFAULT_COMMUNICATION_STYLE,
 }
@@ -74,6 +76,8 @@ def load_preferences():
     if not isinstance(ai_provider, str) or ai_provider not in {"ollama", "openai"}:
         raise SettingsError("Неизвестный поставщик ИИ в настройках Arise.")
     preferences["ai_provider"] = ai_provider
+    model = settings.get("openai_model", "auto")
+    preferences["openai_model"] = model if model in MODEL_OPTIONS else "auto"
 
     ollama_model = settings.get("ollama_model", DEFAULT_PREFERENCES["ollama_model"])
     if not isinstance(ollama_model, str) or not ollama_model.strip():
@@ -126,6 +130,7 @@ def save_preferences(
     ai_provider=DEFAULT_PREFERENCES["ai_provider"],
     ollama_model=DEFAULT_PREFERENCES["ollama_model"],
     communication_style=None,
+    openai_model="auto",
 ):
     if not persona.strip():
         raise SettingsError("Описание личности не может быть пустым.")
@@ -140,6 +145,8 @@ def save_preferences(
         raise SettingsError("Выбран неизвестный поставщик ИИ.")
     if not isinstance(ollama_model, str) or not ollama_model.strip():
         raise SettingsError("Имя модели Ollama не может быть пустым.")
+    if openai_model not in MODEL_OPTIONS:
+        raise SettingsError("Выбери модель OpenAI.")
     if communication_style is None:
         communication_style = DEFAULT_COMMUNICATION_STYLE.copy()
     if not isinstance(communication_style, dict):
@@ -153,6 +160,7 @@ def save_preferences(
             "persona": persona.strip(),
             **values,
             "ai_provider": ai_provider,
+            "openai_model": openai_model,
             "ollama_model": ollama_model.strip(),
             "communication_style": normalized_style,
         }
@@ -169,4 +177,5 @@ def save_persona(persona):
         preferences["ai_provider"],
         preferences["ollama_model"],
         preferences["communication_style"],
+        preferences["openai_model"],
     )

@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 
 from arisechan.storage.settings_store import (
-    DEFAULT_PERSONA,
     DEFAULT_COMMUNICATION_STYLE,
+    DEFAULT_PERSONA,
     SettingsError,
     load_preferences,
     save_persona,
@@ -71,6 +71,7 @@ class SettingsStoreTests(unittest.TestCase):
                 "animate_on_click": False,
                 "greet_on_start": True,
                 "ai_provider": "ollama",
+                "openai_model": "auto",
                 "ollama_model": "qwen3:1.7b",
                 "communication_style": DEFAULT_COMMUNICATION_STYLE,
             },
@@ -94,6 +95,7 @@ class SettingsStoreTests(unittest.TestCase):
                 "animate_on_click": True,
                 "greet_on_start": False,
                 "ai_provider": "ollama",
+                "openai_model": "auto",
                 "ollama_model": "qwen3:1.7b",
                 "communication_style": DEFAULT_COMMUNICATION_STYLE,
             },
@@ -106,6 +108,7 @@ class SettingsStoreTests(unittest.TestCase):
             animate_on_click=True,
             greet_on_start=True,
             ai_provider="openai",
+            openai_model="gpt-6.2-sol",
             ollama_model="qwen3:8b",
             communication_style={
                 "conciseness": 60,
@@ -118,6 +121,7 @@ class SettingsStoreTests(unittest.TestCase):
         preferences = load_preferences()
 
         self.assertEqual(preferences["ai_provider"], "openai")
+        self.assertEqual(preferences["openai_model"], "gpt-6.2-sol")
         self.assertEqual(preferences["ollama_model"], "qwen3:8b")
         self.assertEqual(
             preferences["communication_style"],

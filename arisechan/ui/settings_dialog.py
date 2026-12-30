@@ -1,6 +1,10 @@
+import queue
+import threading
 import tkinter as tk
+from time import monotonic
 from tkinter import messagebox, ttk
 
+from arisechan.services.openai_client import MODEL_OPTIONS, OpenAIClient, OpenAIError
 from arisechan.storage.credential_store import (
     CredentialStoreError,
     delete_api_key,
@@ -60,8 +64,10 @@ def open_settings_dialog(
     try:
         has_api_key = load_api_key() is not None
     except CredentialStoreError as error:
-        messagebox.showerror("Ключ OpenAI", str(error), parent=parent)
-        return
+        messagebox.showwarning(
+            "Ключ OpenAI", f"{error}\nЗамени или удали сохранённый ключ.", parent=parent
+        )
+        has_api_key = True
 
     dialog = tk.Toplevel(parent)
     dialog.title("Настройки Arise")
@@ -69,7 +75,7 @@ def open_settings_dialog(
     dialog.resizable(False, False)
     dialog.transient(parent)
     dialog.grab_set()
-    dialog.geometry("560x760")
+    dialog.geometry(f"560x{min(760, dialog.winfo_screenheight() - 100)}")
 
     style = ttk.Style(dialog)
     style.configure(
@@ -192,6 +198,107 @@ def open_settings_dialog(
             font=("Segoe UI", 9),
         ).pack(anchor="w", pady=(0, 12))
 
+    tk.Label(
+        ai_content,
+        text="Модель OpenAI",
+        bg="#171522",
+        fg="#f4efff",
+        font=("Segoe UI", 10, "bold"),
+    ).pack(anchor="w")
+    openai_model = tk.StringVar(dialog, value=preferences.get("openai_model", "auto"))
+    ttk.Combobox(
+        ai_content,
+        textvariable=openai_model,
+        values=MODEL_OPTIONS,
+        state="readonly",
+    ).pack(fill="x", pady=(4, 6))
+    tk.Label(
+        ai_content,
+        bg="#171522",
+        fg="#d8cde4",
+        wraplength=460,
+        justify="left",
+        text=(
+            "auto — быстрый диалог с Terra или доступной mini. "
+            "Sol — для повседневных задач, Astra — для сложных и более дорогих.\n"
+            "ChatGPT Plus не включает API. Проверка отправит один короткий "
+            "платный запрос без истории чата."
+        ),
+    ).pack(anchor="w")
+    result_label = tk.Label(
+        ai_content,
+        text="",
+        bg="#171522",
+        fg="#e9a6d7",
+        wraplength=460,
+        justify="left",
+    )
+
+    def check_connection():
+        try:
+            key = key_entry.get().strip()
+            if not key and not clear_key_var.get():
+                key = load_api_key()
+            client = OpenAIClient(key or "", openai_model.get())
+        except (CredentialStoreError, ValueError) as error:
+            result_label.configure(text=str(error))
+            return
+
+        result = queue.SimpleQueue()
+        start = monotonic()
+
+        def probe():
+            first = None
+
+            def received(_text):
+                nonlocal first
+                if first is None:
+                    first = monotonic() - start
+
+            try:
+                client.reply(
+                    [{"role": "user", "content": "Reply only OK."}],
+                    on_delta=received,
+                    max_output_tokens=256,
+                )
+                result.put(
+                    f"Подключено · {client.model} · до первого текста {first:.2f} с"
+                )
+            except OpenAIError as error:
+                result.put(str(error))
+            except Exception:  # noqa: BLE001 - do not expose raw transport errors
+                result.put("Не удалось проверить соединение.")
+
+        def show_result():
+            try:
+                message = result.get_nowait()
+            except queue.Empty:
+                if monotonic() - start < 125:
+                    dialog.after(60, show_result)
+                    return
+                message = "Время проверки истекло."
+            result_label.configure(text=message)
+            check_button.configure(state="normal")
+
+        result_label.configure(text="Проверяю соединение…")
+        check_button.configure(state="disabled")
+        threading.Thread(target=probe, daemon=True).start()
+        dialog.after(60, show_result)
+
+    check_button = tk.Button(
+        ai_content,
+        text="Проверить OpenAI",
+        command=check_connection,
+        bg="#453952",
+        fg="#f4efff",
+        relief="flat",
+        padx=12,
+        pady=6,
+        cursor="hand2",
+    )
+    check_button.pack(anchor="w", pady=(8, 4))
+    result_label.pack(anchor="w")
+
     communication_content = communication_tab.content
     tk.Label(
         communication_content,
@@ -302,22 +409,15 @@ def open_settings_dialog(
             return
 
         try:
-            if api_key:
-                save_api_key(api_key)
-            elif clear_key_var.get():
-                delete_api_key()
             updated_preferences = {
-                name: variable.get()
-                for name, variable in preference_vars.items()
+                name: variable.get() for name, variable in preference_vars.items()
             }
             updated_preferences["ai_provider"] = provider_var.get()
             updated_preferences["ollama_model"] = (
-                model_entry.get().strip()
-                or preferences["ollama_model"]
+                model_entry.get().strip() or preferences["ollama_model"]
             )
             updated_preferences["communication_style"] = {
-                name: variable.get()
-                for name, variable in communication_vars.items()
+                name: variable.get() for name, variable in communication_vars.items()
             }
             if (
                 updated_preferences["ai_provider"] == "ollama"
@@ -329,12 +429,24 @@ def open_settings_dialog(
                     parent=dialog,
                 )
                 return
+            updated_preferences["openai_model"] = openai_model.get()
+            if api_key:
+                try:
+                    OpenAIClient(api_key, openai_model.get())
+                except ValueError as error:
+                    raise SettingsError(str(error)) from error
+                save_api_key(api_key)
+            elif clear_key_var.get():
+                delete_api_key()
             save_preferences(updated_persona, **updated_preferences)
-            saved_api_key = load_api_key()
+            try:
+                saved_api_key = load_api_key()
+            except CredentialStoreError:
+                if api_key or provider_var.get() == "openai":
+                    raise
+                saved_api_key = None
             if api_key and saved_api_key != api_key:
-                raise CredentialStoreError(
-                    "Проверка сохранённого API-ключа не прошла."
-                )
+                raise CredentialStoreError("Проверка сохранённого API-ключа не прошла.")
         except (CredentialStoreError, SettingsError) as error:
             messagebox.showerror("Настройки Arise", str(error), parent=dialog)
             return

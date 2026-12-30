@@ -4,33 +4,45 @@ import sys
 import threading
 import tkinter as tk
 from ctypes import wintypes
+from functools import lru_cache
+from time import monotonic
 from tkinter import font as tkfont
 from tkinter import messagebox
 
-from arisechan.services.openai_client import MODEL, OpenAIClient, OpenAIError
 from arisechan.services.communication_style import build_system_prompt
-from arisechan.services.ollama_client import (
-    DEFAULT_MODEL as OLLAMA_MODEL,
-    OllamaClient,
-    OllamaError,
-    num_predict_for_conciseness,
-)
-from arisechan.services.offline_responder import (
-    reply_to,
-    reply_to_motion,
-    reply_to_sequence,
-)
 from arisechan.services.motion_commands import (
     MOTION_COUNT,
     MotionCommand,
     format_motion_list,
     parse_motion_command,
 )
+from arisechan.services.offline_responder import (
+    reply_to,
+    reply_to_motion,
+    reply_to_sequence,
+)
+from arisechan.services.ollama_client import DEFAULT_MODEL as OLLAMA_MODEL
+from arisechan.services.ollama_client import (
+    OllamaClient,
+    OllamaError,
+    num_predict_for_conciseness,
+)
+from arisechan.services.openai_client import MODEL, OpenAIClient, OpenAIError
 from arisechan.storage.credential_store import (
     CredentialStoreError,
     load_api_key,
 )
 from arisechan.storage.settings_store import SettingsError, load_preferences
+from arisechan.ui.blocks import (
+    BUBBLE_INPUT_HEIGHT,
+    CHARACTER_HEIGHT,
+    CHARACTER_RIGHT_MARGIN,
+    CHARACTER_TASKBAR_OVERLAP,
+    CHARACTER_WIDTH,
+    CharacterBlock,
+    ControlsBlock,
+    MessageBubbleBlock,
+)
 from arisechan.ui.bubble_layout import (
     BUBBLE_GAP,
     BUBBLE_TAIL_EXTENSION,
@@ -40,17 +52,7 @@ from arisechan.ui.bubble_layout import (
     find_bubble_position,
     wrap_text,
 )
-from arisechan.ui.blocks import (
-    CHARACTER_HEIGHT,
-    CHARACTER_WIDTH,
-    CHARACTER_RIGHT_MARGIN,
-    CHARACTER_TASKBAR_OVERLAP,
-    CharacterBlock,
-    ControlsBlock,
-    MessageBubbleBlock,
-)
 from arisechan.ui.settings_dialog import open_settings_dialog
-
 
 SPI_GETWORKAREA = 0x0030
 MAX_CHAT_HISTORY = 40
@@ -79,11 +81,15 @@ class AriseOverlay:
         try:
             self.preferences = load_preferences()
             self.persona = self.preferences["persona"]
-            self.api_key_configured = load_api_key() is not None
-        except (CredentialStoreError, SettingsError) as error:
+        except SettingsError as error:
             messagebox.showerror("Настройки Arise", str(error), parent=self.root)
             self.root.destroy()
             raise
+        try:
+            self.api_key_configured = load_api_key() is not None
+        except CredentialStoreError:
+            # Keep settings accessible so the user can replace a damaged key.
+            self.api_key_configured = False
         self.root.withdraw()
 
         self.follow_cursor = self.preferences["follow_cursor"]
@@ -99,9 +105,11 @@ class AriseOverlay:
             family="Segoe UI",
             size=10,
         )
+        # Streamed turns repeatedly measure the same words and line prefixes.
+        self.message_font.measure = lru_cache(maxsize=4096)(self.message_font.measure)
         self.history = []
         self.pending_turn_bubble = None
-        self.responses = queue.Queue()
+        self.active_model = None
         self.is_responding = False
         self.message_blocks = []
         self.composer_anchor = None
@@ -112,7 +120,6 @@ class AriseOverlay:
 
         self.root.bind_all("<Escape>", lambda _event: self.shutdown())
         self.root.bind_all("<Control-Shift-a>", self._restore_controls)
-        self.root.after(100, self._poll_responses)
 
     def shutdown(self):
         if self.character_block and self.character_block.exists():
@@ -122,7 +129,10 @@ class AriseOverlay:
     def idle_status(self):
         if self.ai_provider == "ollama":
             return f"Ollama · {self.ollama_model}"
-        return f"OpenAI · {MODEL}" if self.api_key_configured else "Локальный режим"
+        if not self.api_key_configured:
+            return "Локальный режим"
+        model = self.active_model or self.preferences.get("openai_model", "auto")
+        return f"OpenAI · {MODEL if model == 'auto' else model}"
 
     def _default_character_position(self):
         return (
@@ -156,8 +166,7 @@ class AriseOverlay:
         y = char_y + (CHARACTER_HEIGHT - ControlsBlock.HEIGHT) // 2
         max_y = max(
             8,
-            getattr(self, "taskbar_top", self.screen_height)
-            - ControlsBlock.HEIGHT,
+            getattr(self, "taskbar_top", self.screen_height) - ControlsBlock.HEIGHT,
         )
         y = max(8, min(max_y, y))
         return x, y
@@ -247,6 +256,11 @@ class AriseOverlay:
             self.composer_anchor.hide_composer()
         self.composer_anchor = bubble
         bubble.show_composer()
+        if (
+            hasattr(self, "taskbar_top")
+            and bubble.y + bubble.height > self.taskbar_top - 8
+        ):
+            bubble.move_to(bubble.x, max(8, self.taskbar_top - bubble.height - 8))
 
     def _layout_message_stack(self):
         if not self.message_blocks:
@@ -271,8 +285,13 @@ class AriseOverlay:
                 self.screen_height,
                 getattr(self, "taskbar_top", self.screen_height),
             )
+            has_input = bubble is getattr(self, "composer_anchor", None)
+            height = bubble.message_height + (BUBBLE_INPUT_HEIGHT if has_input else 0)
             if bubble is not newest:
-                current_y -= bubble.message_height + BUBBLE_GAP
+                current_y -= height + BUBBLE_GAP
+            elif has_input:
+                bottom = getattr(self, "taskbar_top", self.screen_height)
+                current_y = min(current_y, bottom - height - 8)
             if current_y < 8:
                 if bubble is self.composer_anchor:
                     self.close_composer()
@@ -317,11 +336,7 @@ class AriseOverlay:
         )
         self.message_blocks.append(block)
         self._layout_message_stack()
-        if (
-            animate
-            and role in {"assistant", "welcome"}
-            and self.character_block
-        ):
+        if animate and role in {"assistant", "welcome"} and self.character_block:
             self.character_block.play_reaction()
         return block
 
@@ -343,12 +358,14 @@ class AriseOverlay:
         content = f"Ты: {message}\n\nАриша: {response}"
         if bubble and bubble.exists():
             lines = wrap_text(content, self.message_font, BUBBLE_TEXT_WIDTH)
+            previous_height = bubble.message_height
             bubble.update_content(
                 content,
                 lines,
                 bubble_height(lines, self.message_font),
             )
-            self._layout_message_stack()
+            if previous_height != bubble.message_height:
+                self._layout_message_stack()
         else:
             bubble = self._spawn_message_block("assistant", content, animate=False)
 
@@ -385,49 +402,68 @@ class AriseOverlay:
             api_key = load_api_key()
         except CredentialStoreError as error:
             self.api_key_configured = False
-            self._start_local_response(message, f"Не удалось прочитать ключ OpenAI: {error}")
+            self._start_local_response(
+                message, f"Не удалось прочитать ключ OpenAI: {error}"
+            )
             return
 
         if not api_key:
             self.api_key_configured = False
-            self._start_local_response(message)
+            self._start_local_response(
+                message, "Добавь ключ OpenAI в настройках ИИ. Пока отвечаю локально."
+            )
             return
 
         self.api_key_configured = True
-        turn_bubble = self._start_turn_bubble(message)
-        self._record_message("user", message)
-        self.is_responding = True
-        self._set_status("Отправляю...")
-        request_messages = self._request_messages()
-        self.pending_turn_bubble = turn_bubble
-        threading.Thread(
-            target=self._request_response,
-            args=(api_key, request_messages, message),
-            daemon=True,
-        ).start()
+        model = getattr(self, "active_model", None) or self.preferences.get(
+            "openai_model", "auto"
+        )
+        try:
+            client = OpenAIClient(api_key, model)
+        except ValueError as error:
+            self._start_local_response(message, str(error))
+            return
+        self._start_request(message, "OpenAI", client, MAX_API_CONTEXT_MESSAGES)
 
     def _start_ollama_response(self, message):
-        turn_bubble = self._start_turn_bubble(message)
+        conciseness = self.preferences["communication_style"]["conciseness"]
+        client = OllamaClient(
+            self.ollama_model, num_predict=num_predict_for_conciseness(conciseness)
+        )
+        self._start_request(message, "Ollama", client, MAX_OLLAMA_CONTEXT_MESSAGES)
+
+    def _start_request(self, message, provider, client, context_size):
+        self.pending_turn_bubble = self._start_turn_bubble(message)
         self._record_message("user", message)
         self.is_responding = True
-        self._set_status("Ollama · отвечает...")
-        request_messages = self._request_messages(MAX_OLLAMA_CONTEXT_MESSAGES)
-        conciseness = self.preferences["communication_style"]["conciseness"]
-        num_predict = num_predict_for_conciseness(conciseness)
-        self.pending_turn_bubble = turn_bubble
-        threading.Thread(
-            target=self._request_ollama_response,
-            args=(self.ollama_model, request_messages, message, num_predict),
+        self._set_status(f"{provider} · отвечает...")
+        self.pending_history = self.history
+        self.pending_message = message
+        self.pending_provider = provider
+        self.preferences_changed = False
+        self.partial_answer = ""
+        self.wait_started = monotonic()
+        self.last_dot_frame = 0
+        # Each worker owns its queue. Late events after a timeout cannot affect a new turn.
+        self.responses = queue.SimpleQueue()
+        worker = threading.Thread(
+            target=self._request_response,
+            args=(
+                client,
+                self._request_messages(context_size),
+                self.responses,
+                provider,
+            ),
             daemon=True,
-        ).start()
-
-    def _request_ollama_response(self, model, messages, user_message, num_predict):
+        )
         try:
-            answer = OllamaClient(model, num_predict=num_predict).reply(messages)
-        except OllamaError as error:
-            self.responses.put((None, str(error), user_message, "Ollama"))
-        else:
-            self.responses.put((answer, None, user_message, "Ollama"))
+            worker.start()
+        except RuntimeError:
+            self._finish_response(
+                None, "Не удалось запустить запрос. Попробуй ещё раз."
+            )
+            return
+        self.root.after(30, self._poll_responses)
 
     def _handle_motion_command(self, message, command: MotionCommand):
         turn_bubble = self._start_turn_bubble(message)
@@ -459,9 +495,7 @@ class AriseOverlay:
                 status = "Live2D недоступен"
         elif command.action == "random":
             motion_index = (
-                self.character_block.play_reaction()
-                if self.character_block
-                else None
+                self.character_block.play_reaction() if self.character_block else None
             )
             if motion_index is None:
                 response = (
@@ -533,6 +567,14 @@ class AriseOverlay:
         )
 
     def _settings_saved(self, persona, api_key_configured, preferences):
+        if (
+            self.ai_provider != preferences["ai_provider"]
+            or self.api_key_configured != api_key_configured
+        ):
+            # A local conversation must not be uploaded when switching to OpenAI.
+            self.history = []
+        self.active_model = None
+        self.preferences_changed = True
         self.persona = persona
         self.api_key_configured = api_key_configured
         self.preferences.update(preferences)
@@ -569,40 +611,86 @@ class AriseOverlay:
             *self.history[-max_messages:],
         ]
 
-    def _request_response(self, api_key, messages, user_message):
+    @staticmethod
+    def _request_response(client, messages, events, provider):
         try:
-            answer = OpenAIClient(api_key).reply(messages)
-        except OpenAIError as error:
-            self.responses.put((None, str(error), user_message, "OpenAI"))
+            if provider == "OpenAI":
+                answer = client.reply(
+                    messages, on_delta=lambda text: events.put(("delta", text))
+                )
+            else:
+                answer = client.reply(messages)
+        except (OpenAIError, OllamaError) as error:
+            events.put(("error", str(error)))
+        except Exception:  # noqa: BLE001
+            # Always release the composer, even if a transport fails unexpectedly.
+            events.put(("error", "Ошибка обработки ответа. Попробуй ещё раз."))
         else:
-            self.responses.put((answer, None, user_message, "OpenAI"))
+            events.put(("done", (answer, client.model)))
 
     def _poll_responses(self):
+        chunks = []
         while True:
             try:
-                answer, error, user_message, provider = self.responses.get_nowait()
+                kind, value = self.responses.get_nowait()
             except queue.Empty:
                 break
-            self._finish_response(answer, error, user_message, provider)
-        self.root.after(100, self._poll_responses)
+            if kind == "delta":
+                chunks.append(value)
+                continue
+            self.partial_answer += "".join(chunks)
+            if kind == "error":
+                self._finish_response(None, value)
+            else:
+                answer, model = value
+                if self.pending_provider == "OpenAI" and not self.preferences_changed:
+                    self.active_model = model
+                self._finish_response(answer, None)
+            return
 
-    def _finish_response(self, answer, error, user_message, provider):
-        self.is_responding = False
-        turn_bubble = self.pending_turn_bubble
-        self.pending_turn_bubble = None
-        if error:
-            local_answer = reply_to(user_message)
-            response = (
-                f"Запрос к {provider} не выполнен: {error}\n\n"
-                f"Пока отвечаю локально:\n\n{local_answer}"
+        elapsed = monotonic() - self.wait_started
+        if elapsed > (125 if self.pending_provider == "OpenAI" else 185):
+            self._finish_response(None, "Время ожидания ответа истекло.")
+            return
+        preview = None
+        if chunks:
+            self.partial_answer += "".join(chunks)
+            preview = self.partial_answer
+        elif not self.partial_answer:
+            frame = int(elapsed / 0.32)
+            if frame != self.last_dot_frame:
+                self.last_dot_frame = frame
+                preview = "." * (1 + (frame - 1) % 3)
+        bubble = self.pending_turn_bubble
+        if preview and bubble and bubble.exists():
+            self._update_turn_bubble(
+                bubble, self.pending_message, preview, animate=False
             )
-            self._record_message("assistant", local_answer)
-            self._update_turn_bubble(turn_bubble, user_message, response)
-            self._set_status(f"Локальный режим · ошибка {provider}")
+        self.root.after(40, self._poll_responses)
+
+    def _finish_response(self, answer, error):
+        self.is_responding = False
+        bubble = self.pending_turn_bubble
+        self.pending_turn_bubble = None
+        message = self.pending_message
+        provider = self.pending_provider
+        if error:
+            notice = f"Запрос к {provider} не выполнен: {error}"
+            if self.partial_answer:
+                answer = self.partial_answer
+                response = f"{answer}\n\n[Ответ прерван] {notice}"
+                self._set_status(f"{provider} · ответ прерван")
+            else:
+                answer = reply_to(message)
+                response = f"{notice}\n\nПока отвечаю локально:\n\n{answer}"
+                self._set_status(f"Локальный режим · ошибка {provider}")
         else:
-            self._record_message("assistant", answer)
-            self._update_turn_bubble(turn_bubble, user_message, answer)
+            response = answer
             self._set_status(self.idle_status())
+        if self.history is self.pending_history:
+            self._record_message("assistant", answer)
+        if bubble and bubble.exists():
+            self._update_turn_bubble(bubble, message, response)
 
     def run(self):
         self.root.mainloop()

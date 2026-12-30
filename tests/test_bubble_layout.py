@@ -225,6 +225,18 @@ class BubbleLayoutTests(unittest.TestCase):
             bubble.update_content.call_args.args[0],
             "Ты: Привет\n\nАриша: Рада тебя видеть",
         )
+        self.overlay._layout_message_stack.assert_not_called()
+
+    def test_growing_stream_repositions_bubbles(self):
+        self.overlay.character_block = None
+        self.overlay._layout_message_stack = Mock()
+        bubble = Mock(message_height=80)
+
+        def resize(content, lines, height):
+            bubble.message_height = height
+
+        bubble.update_content.side_effect = resize
+        self.overlay._update_turn_bubble(bubble, "Привет", "Длинный текст " * 10)
         self.overlay._layout_message_stack.assert_called_once_with()
 
     def test_local_turn_updates_its_original_bubble(self):

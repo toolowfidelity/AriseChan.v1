@@ -31,6 +31,12 @@ class MessageBubbleBlock(FloatingBlock):
             BUBBLE_COLORS["assistant"],
         )
         self.bubble_width = width
+        line_height = app.message_font.metrics("linespace")
+        available = min(520, app.taskbar_top - BUBBLE_INPUT_HEIGHT - 16)
+        self.page_size = max(1, (available - 48) // line_height)
+        self.max_height = self.page_size * line_height + 48
+        self.scroll_offset = max(0, len(lines) - self.page_size)
+        height = min(height, self.max_height)
         self.message_height = height
         self.tail_extension = tail_extension
         self.body_left = 2
@@ -66,6 +72,7 @@ class MessageBubbleBlock(FloatingBlock):
             "<Button-1>",
             lambda _event: app.open_composer(self),
         )
+        self.canvas.bind("<MouseWheel>", self._scroll)
         self.bind_drag(self.canvas)
         self.add_close_button(
             self.background,
@@ -99,9 +106,25 @@ class MessageBubbleBlock(FloatingBlock):
         self.canvas.configure(height=self.height)
         self._draw_bubble()
 
+    def _scroll(self, event):
+        end = max(0, len(self.lines) - self.page_size)
+        if end:
+            step = -3 if event.delta > 0 else 3
+            self.scroll_offset = max(0, min(end, self.scroll_offset + step))
+            self._draw_bubble()
+
     def update_content(self, content, lines, height):
+        end = max(0, len(lines) - self.page_size)
+        if self.scroll_offset + self.page_size >= len(self.lines):
+            self.scroll_offset = end
+        else:
+            self.scroll_offset = min(end, self.scroll_offset)
+        height = min(height, self.max_height)
         self.content = content
         self.lines = lines
+        if self.message_height == height and len(lines) < self.page_size:
+            self.canvas.itemconfigure("bubble_text", text="\n".join(lines))
+            return
         self.message_height = height
         self.height = height + (BUBBLE_INPUT_HEIGHT if self.input_visible else 0)
         self.window.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
@@ -171,8 +194,20 @@ class MessageBubbleBlock(FloatingBlock):
         arc_boxes = (
             (body_left, body_top, body_left + radius * 2, body_top + radius * 2, 90),
             (body_right - radius * 2, body_top, body_right, body_top + radius * 2, 0),
-            (body_right - radius * 2, body_bottom - radius * 2, body_right, body_bottom, 270),
-            (body_left, body_bottom - radius * 2, body_left + radius * 2, body_bottom, 180),
+            (
+                body_right - radius * 2,
+                body_bottom - radius * 2,
+                body_right,
+                body_bottom,
+                270,
+            ),
+            (
+                body_left,
+                body_bottom - radius * 2,
+                body_left + radius * 2,
+                body_bottom,
+                180,
+            ),
         )
         for x1, y1, x2, y2, start in arc_boxes:
             self.canvas.create_arc(
@@ -260,11 +295,23 @@ class MessageBubbleBlock(FloatingBlock):
             tags=("bubble_tail_outline",),
         )
 
+        if len(self.lines) > self.page_size:
+            first = self.scroll_offset + 1
+            last = self.scroll_offset + self.page_size
+            self.canvas.create_text(
+                (body_left + body_right) // 2,
+                self.message_height - 12,
+                text=f"↕  {first}–{last} / {len(self.lines)}",
+                fill="#c891b8",
+                font=("Segoe UI", 8),
+            )
         centered_text = self.role == "welcome"
         self.canvas.create_text(
             (body_left + body_right) // 2 if centered_text else body_left + 24,
             center_y,
-            text="\n".join(self.lines),
+            text="\n".join(
+                self.lines[self.scroll_offset : self.scroll_offset + self.page_size]
+            ),
             width=body_right - body_left - 48,
             anchor="center" if centered_text else "w",
             justify="center" if centered_text else "left",
@@ -293,6 +340,9 @@ class MessageBubbleBlock(FloatingBlock):
             self.close_button.lift()
 
     def _draw_input(self):
+        if self.input_frame is not None:
+            self.input_frame.place_configure(y=self.message_height + 10)
+            return
         self.input_frame = tk.Frame(
             self.canvas,
             bg=COMPOSER_BACKGROUND,
