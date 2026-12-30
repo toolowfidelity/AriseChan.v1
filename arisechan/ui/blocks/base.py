@@ -32,39 +32,6 @@ class FloatingBlock:
         self.window.geometry(f"{width}x{height}+{self.x}+{self.y}")
         self.close_button = None
 
-    def add_close_button(
-        self,
-        background,
-        x=None,
-        y=1,
-        foreground="#68636d",
-        active_foreground="#514d56",
-    ):
-        self.close_button = tk.Button(
-            self.window,
-            text="×",
-            bg=background,
-            fg=foreground,
-            activebackground=background,
-            activeforeground=active_foreground,
-            font=("Segoe UI", 10, "bold"),
-            cursor="hand2",
-            relief="flat",
-            borderwidth=0,
-            highlightthickness=0,
-            padx=0,
-            pady=0,
-            takefocus=False,
-            command=self.close,
-        )
-        self.close_button.place(
-            x=self.width - 22 if x is None else x,
-            y=y,
-            width=20,
-            height=20,
-        )
-        self.close_button.lift()
-
     def bind_drag(self, widget, button=3):
         widget.bind(f"<ButtonPress-{button}>", self._start_drag)
         widget.bind(f"<B{button}-Motion>", self._drag)
@@ -78,10 +45,13 @@ class FloatingBlock:
         self._dragged = False
 
     def _drag(self, event):
-        if max(
-            abs(event.x_root - self._drag_origin[0]),
-            abs(event.y_root - self._drag_origin[1]),
-        ) > 4:
+        if (
+            max(
+                abs(event.x_root - self._drag_origin[0]),
+                abs(event.y_root - self._drag_origin[1]),
+            )
+            > 4
+        ):
             self._dragged = True
         self.move_to(
             event.x_root - self._drag_offset[0],

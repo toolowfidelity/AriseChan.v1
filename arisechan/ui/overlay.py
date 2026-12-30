@@ -9,6 +9,8 @@ from time import monotonic
 from tkinter import font as tkfont
 from tkinter import messagebox
 
+from PIL import ImageTk
+
 from arisechan.services.communication_style import build_system_prompt
 from arisechan.services.motion_commands import (
     MOTION_COUNT,
@@ -46,13 +48,13 @@ from arisechan.ui.blocks import (
 from arisechan.ui.bubble_layout import (
     BUBBLE_GAP,
     BUBBLE_TAIL_EXTENSION,
-    BUBBLE_TEXT_WIDTH,
     BUBBLE_WIDTH,
     bubble_height,
+    chat_lines,
     find_bubble_position,
-    wrap_text,
 )
 from arisechan.ui.settings_dialog import open_settings_dialog
+from arisechan.ui.theme import ACCENT, font, icon, load_fonts
 
 SPI_GETWORKAREA = 0x0030
 MAX_CHAT_HISTORY = 40
@@ -76,8 +78,14 @@ def _taskbar_top(screen_height):
 
 class AriseOverlay:
     def __init__(self):
+        if sys.platform == "win32":
+            # Keep Windows from stretching the overlay and rasterising type twice.
+            ctypes.windll.user32.SetProcessDPIAware()
+        load_fonts()
         self.root = tk.Tk()
         self.root.title("AriseChan")
+        self.logo = ImageTk.PhotoImage(icon("arise", ACCENT, 64), master=self.root)
+        self.root.iconphoto(True, self.logo)
         try:
             self.preferences = load_preferences()
             self.persona = self.preferences["persona"]
@@ -102,8 +110,8 @@ class AriseOverlay:
         self.taskbar_top = _taskbar_top(self.screen_height)
         self.message_font = tkfont.Font(
             root=self.root,
-            family="Segoe UI",
-            size=10,
+            family=font()[0],
+            size=-15,
         )
         # Streamed turns repeatedly measure the same words and line prefixes.
         self.message_font.measure = lru_cache(maxsize=4096)(self.message_font.measure)
@@ -169,6 +177,17 @@ class AriseOverlay:
             getattr(self, "taskbar_top", self.screen_height) - ControlsBlock.HEIGHT,
         )
         y = max(8, min(max_y, y))
+        # Prefer a clear column beside the conversation when both are visible.
+        blocks = getattr(self, "message_blocks", [])
+        if blocks:
+            left = min(b.x for b in blocks)
+            right = max(b.x + b.width for b in blocks)
+            if x < right and x + ControlsBlock.WIDTH > left:
+                beside = left - ControlsBlock.WIDTH - ControlsBlock.GAP
+                if beside >= 8:
+                    x = beside
+                elif right + ControlsBlock.GAP <= max_x:
+                    x = right + ControlsBlock.GAP
         return x, y
 
     def _controls_closed(self, block):
@@ -226,11 +245,10 @@ class AriseOverlay:
         if not self.character_block or not self.character_block.exists():
             return
 
+        self._layout_message_stack()
         char_x, char_y = self.character_block.position()
         if self.controls_block and self.controls_block.exists():
             self.controls_block.move_to(*self._controls_position(char_x, char_y))
-
-        self._layout_message_stack()
 
     def _character_entered(self):
         self._character_moved()
@@ -306,7 +324,7 @@ class AriseOverlay:
         if self.composer_anchor:
             self.close_composer()
 
-        lines = wrap_text(content, self.message_font, BUBBLE_TEXT_WIDTH)
+        lines = chat_lines(content, self.message_font)
         height = bubble_height(lines, self.message_font)
         tail_extension = (
             BUBBLE_TAIL_EXTENSION
@@ -336,6 +354,10 @@ class AriseOverlay:
         )
         self.message_blocks.append(block)
         self._layout_message_stack()
+        if getattr(self, "controls_block", None) and self.character_block:
+            self.controls_block.move_to(
+                *self._controls_position(*self.character_block.position())
+            )
         if animate and role in {"assistant", "welcome"} and self.character_block:
             self.character_block.play_reaction()
         return block
@@ -357,7 +379,7 @@ class AriseOverlay:
     def _update_turn_bubble(self, bubble, message, response, animate=True):
         content = f"Ты: {message}\n\nАриша: {response}"
         if bubble and bubble.exists():
-            lines = wrap_text(content, self.message_font, BUBBLE_TEXT_WIDTH)
+            lines = chat_lines(content, self.message_font)
             previous_height = bubble.message_height
             bubble.update_content(
                 content,

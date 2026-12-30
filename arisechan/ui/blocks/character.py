@@ -2,6 +2,8 @@ import tkinter as tk
 from pathlib import Path
 
 from arisechan.ui.live2d_view import LIVE2D_TRANSPARENT, Live2DView
+
+from ..theme import BG, SUB, Action
 from .base import FloatingBlock
 from .constants import CHARACTER_HEIGHT, CHARACTER_WIDTH
 
@@ -52,9 +54,7 @@ class CharacterBlock(FloatingBlock):
             CHARACTER_HEIGHT,
             on_ready=self._live2d_ready,
         )
-        self.live2d_view.set_follow_cursor(
-            getattr(self.app, "follow_cursor", True)
-        )
+        self.live2d_view.set_follow_cursor(getattr(self.app, "follow_cursor", True))
         self.live2d_view.place(
             x=0,
             y=0,
@@ -65,7 +65,18 @@ class CharacterBlock(FloatingBlock):
             self.bind_drag(widget, button=1)
             self.bind_drag(widget, button=3)
             widget.bind("<ButtonRelease-1>", self._on_character_click)
-        self.add_close_button("#fffdfd", y=6)
+        self.close_button = Action(
+            self.window,
+            CHARACTER_WIDTH - 38,
+            6,
+            30,
+            30,
+            "",
+            self.close,
+            symbol="close",
+            fg=SUB,
+            fill=BG,
+        )
 
     def _live2d_ready(self):
         self._start_entry_animation()
@@ -151,6 +162,7 @@ class CharacterBlock(FloatingBlock):
             self.live2d_view = None
         self._show_png_fallback()
         self.image_label.lift()
+        tk.Misc.lift(self.close_button)
         self._start_entry_animation()
         self.app._live2d_error(error)
 
@@ -200,22 +212,13 @@ class CharacterBlock(FloatingBlock):
             self.live2d_view.set_follow_cursor(enabled)
 
     def play_motion(self, motion_index):
-        return bool(
-            self.live2d_view
-            and self.live2d_view.play_motion(motion_index)
-        )
+        return bool(self.live2d_view and self.live2d_view.play_motion(motion_index))
 
     def play_sequence(self, sequence_name):
-        return bool(
-            self.live2d_view
-            and self.live2d_view.play_sequence(sequence_name)
-        )
+        return bool(self.live2d_view and self.live2d_view.play_sequence(sequence_name))
 
     def return_to_idle(self):
-        return bool(
-            self.live2d_view
-            and self.live2d_view.return_to_idle()
-        )
+        return bool(self.live2d_view and self.live2d_view.return_to_idle())
 
     def close(self, notify=True):
         self._cancel_pending_click()

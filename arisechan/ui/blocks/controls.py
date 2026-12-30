@@ -1,87 +1,61 @@
 import tkinter as tk
 
+from ..theme import ACCENT, BG, EDGE, ROSE, SUB, Action, icon, label, picture
 from .base import FloatingBlock
 
 
 class ControlsBlock(FloatingBlock):
-    WIDTH = 206
-    HEIGHT = 178
+    WIDTH = 262
+    HEIGHT = 238
     GAP = 12
 
     def __init__(self, app, x, y, on_close):
         super().__init__(
-            app,
-            x,
-            y,
-            self.WIDTH,
-            self.HEIGHT,
-            background="#171522",
-            on_close=on_close,
+            app, x, y, self.WIDTH, self.HEIGHT, background=EDGE, on_close=on_close
         )
-        self.frame = tk.Frame(
-            self.window,
-            bg="#171522",
-            highlightbackground="#51465f",
-            highlightthickness=1,
-            padx=12,
-            pady=10,
+        self.frame = tk.Frame(self.window, bg=BG)
+        self.frame.pack(fill="both", expand=True, padx=1, pady=1)
+        self.bind_drag(self.frame)
+        mark = picture(self.frame, icon("arise", ACCENT, 35), 16, 17, BG)
+        brand = label(self.frame, "Arise", 63, 10, 20, bold=True)
+        self.status_label = label(self.frame, app.idle_status(), 64, 39, 12, SUB)
+        for widget in (mark, brand, self.status_label):
+            self.bind_drag(widget)
+        self.close_button = Action(
+            self.frame, 219, 12, 30, 30, "", self.close, symbol="close", fg=SUB
         )
-        self.frame.pack(fill="both", expand=True)
-        tk.Label(
-            self.frame,
-            text="Arise",
-            bg="#171522",
-            fg="#f4efff",
-            font=("Segoe UI", 11, "bold"),
-            anchor="w",
-        ).pack(fill="x", pady=(0, 7))
+        for rule_y in (69, 174):
+            tk.Frame(self.frame, bg=EDGE).place(x=16, y=rule_y, width=228, height=1)
         self.settings_button = self._add_button(
-            "⚙  Настройки",
-            app.open_settings,
+            77, "settings", "Настройки", app.open_settings
         )
         self.visibility_button = self._add_button(
-            "◉  Скрыть персонажа",
-            app.toggle_character,
+            123, "hidden", "Скрыть персонажа", app.toggle_character
         )
-        self._add_button("⏻  Выход", app.shutdown)
-        self.status_label = tk.Label(
-            self.frame,
-            text=app.idle_status(),
-            bg="#171522",
-            fg="#aaa2bd",
-            font=("Segoe UI", 8),
-            anchor="w",
+        self._add_button(
+            183, "power", "Выйти из Arise", app.shutdown, fg=ROSE, hover="#402935"
         )
-        self.status_label.pack(fill="x", pady=(7, 0))
-        self.bind_drag(self.frame)
-        self.add_close_button("#171522")
 
-    def _add_button(self, text, command):
-        button = tk.Button(
+    def _add_button(self, y, symbol, text, command, **options):
+        return Action(
             self.frame,
-            text=text,
-            command=command,
-            bg="#2c2740",
-            fg="#f4efff",
-            activebackground="#403750",
-            activeforeground="#ffffff",
-            relief="flat",
-            borderwidth=0,
-            font=("Segoe UI", 9),
-            cursor="hand2",
-            anchor="w",
-            padx=9,
-            pady=5,
+            10,
+            y,
+            240,
+            44,
+            text,
+            command,
+            symbol=symbol,
+            left=True,
+            size=15,
+            **options,
         )
-        button.pack(fill="x", pady=2)
-        return button
 
     def set_character_visible(self, visible):
         if self.exists():
-            self.visibility_button.config(
-                text="◉  Скрыть персонажа"
-                if visible
-                else "◉  Показать персонажа"
+            self.visibility_button.style(
+                text="Скрыть персонажа" if visible else "Показать персонажа",
+                symbol="hidden" if visible else "eye",
             )
 
     def set_status(self, text):

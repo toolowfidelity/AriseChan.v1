@@ -17,6 +17,7 @@ import httpx
 from arisechan.services import openai_client
 from arisechan.storage.settings_store import DEFAULT_PREFERENCES
 from arisechan.ui.overlay import AriseOverlay
+from arisechan.ui.theme import Action
 
 requests = []
 
@@ -139,7 +140,7 @@ if __name__ == "__main__":
         button = next(
             w
             for w in widgets(app.root)
-            if isinstance(w, tk.Button) and w.cget("text") == "Проверить OpenAI"
+            if isinstance(w, Action) and w.text == "Проверить OpenAI"
         )
         button.invoke()
         wait_for(
@@ -153,6 +154,40 @@ if __name__ == "__main__":
             {"role": "user", "content": "Reply only OK."}
         ]
         print("PASS connection check without history")
+        from arisechan.ui.settings_widgets import Choice, Slider, Switch
+
+        def click(text):
+            item = next(
+                w
+                for w in widgets(app.root)
+                if isinstance(w, Action) and w.winfo_ismapped() and w.text == text
+            )
+            item.event_generate("<ButtonPress-1>", x=8, y=8)
+            item.event_generate("<ButtonRelease-1>", x=8, y=8)
+            app.root.update()
+
+        click("Автовыбор  ·  быстрый диалог")
+        click("GPT-6.2 Sol")
+        providers = [w for w in widgets(app.root) if isinstance(w, Choice)]
+        for provider in reversed(providers):
+            provider.invoke()
+            app.root.update()
+            assert provider.selected
+        click("Общение")
+        slider = next(w for w in widgets(app.root) if isinstance(w, Slider))
+        slider.event_generate("<ButtonPress-1>", x=300, y=36)
+        click("Поведение")
+        toggle = next(w for w in widgets(app.root) if isinstance(w, Switch))
+        toggle.invoke()
+        with patch("arisechan.ui.settings_dialog.save_preferences") as save:
+            click("Сохранить")
+            save.assert_called_once()
+            saved = save.call_args.kwargs
+            assert saved["openai_model"] == "gpt-6.2-sol"
+            assert saved["communication_style"]["conciseness"] == 50
+            assert saved["follow_cursor"] is False
+            assert saved["ai_provider"] == "openai"
+        print("PASS provider, model, sliders, switches, settings save")
         app.shutdown()
         server.shutdown()
         assert not errors, errors

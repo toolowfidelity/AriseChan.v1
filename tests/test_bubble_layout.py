@@ -12,6 +12,7 @@ from arisechan.ui.bubble_layout import (
     CHARACTER_MOUTH_X_RATIO,
     CHARACTER_MOUTH_Y_RATIO,
     bubble_height,
+    chat_lines,
     find_bubble_position,
     wrap_text,
 )
@@ -34,6 +35,28 @@ class BubbleLayoutTests(unittest.TestCase):
     def setUp(self):
         self.overlay = AriseOverlay.__new__(AriseOverlay)
         self.overlay.message_font = FixedWidthFont()
+
+    def test_chat_labels_are_distinct_from_wrapped_text(self):
+        rows = chat_lines(
+            "Ты: Привет\n\nАриша: Добрый вечер!", self.overlay.message_font
+        )
+        self.assertEqual(
+            rows, [("user", "Вы"), "Привет", "", ("arise", "Arise"), "Добрый вечер!"]
+        )
+
+    def test_pending_chat_does_not_add_a_premature_reply_label(self):
+        self.assertEqual(
+            chat_lines("Ты: Вопрос", self.overlay.message_font),
+            [("user", "Вы"), "Вопрос"],
+        )
+
+    def test_copy_keeps_only_unwrapped_answer(self):
+        bubble = MessageBubbleBlock.__new__(MessageBubbleBlock)
+        bubble.content = "Ты: Привет\n\nАриша: Первая строка\nВторая"
+        bubble.window = Mock()
+        bubble.copy_button = Mock()
+        bubble._copy()
+        bubble.window.clipboard_append.assert_called_once_with("Первая строка\nВторая")
 
     def test_long_words_are_split_to_fit_the_bubble(self):
         text = "abcdefghi"
@@ -136,6 +159,7 @@ class BubbleLayoutTests(unittest.TestCase):
         bubble = Mock()
         bubble.width = BUBBLE_WIDTH + BUBBLE_TAIL_EXTENSION
         bubble.message_height = 80
+        bubble.x = 900
         bubble.role = "assistant"
         self.overlay.message_blocks = [bubble]
         self.overlay.composer_anchor = bubble
@@ -146,7 +170,7 @@ class BubbleLayoutTests(unittest.TestCase):
             self.overlay._character_moved()
 
         self.overlay.controls_block.move_to.assert_called_once_with(
-            1000 - ControlsBlock.WIDTH - ControlsBlock.GAP,
+            900 - ControlsBlock.WIDTH - ControlsBlock.GAP,
             400 + (CHARACTER_HEIGHT - ControlsBlock.HEIGHT) // 2,
         )
         bubble.move_to.assert_called_once_with(900, 500)
@@ -172,8 +196,15 @@ class BubbleLayoutTests(unittest.TestCase):
 
         self.overlay._layout_message_stack()
 
-        older_assistant.move_to.assert_called_once_with(1310, 546)
-        new_assistant.move_to.assert_called_once_with(1310, 638)
+        x = (
+            1500
+            + round(CHARACTER_WIDTH * CHARACTER_MOUTH_X_RATIO)
+            - BUBBLE_WIDTH
+            - BUBBLE_TAIL_EXTENSION
+            + 1
+        )
+        older_assistant.move_to.assert_called_once_with(x, 546)
+        new_assistant.move_to.assert_called_once_with(x, 638)
 
     def test_spawning_message_keeps_previous_bubbles_in_chat(self):
         self.overlay.character_block = None

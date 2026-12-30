@@ -1,12 +1,24 @@
 from arisechan.ui.blocks import CHARACTER_HEIGHT, CHARACTER_WIDTH
 
-
-BUBBLE_WIDTH = 292
-BUBBLE_TEXT_WIDTH = BUBBLE_WIDTH - 75
+BUBBLE_WIDTH = 402
+BUBBLE_TEXT_WIDTH = BUBBLE_WIDTH - 71
 BUBBLE_GAP = 12
 CHARACTER_MOUTH_X_RATIO = 0.4
 CHARACTER_MOUTH_Y_RATIO = 0.17
 BUBBLE_TAIL_EXTENSION = 72
+
+
+def chat_lines(content, font):
+    """Use separate rows for speaker labels so wrapped replies stay aligned."""
+    if not content.startswith("Ты: "):
+        return [("arise", "Arise"), *wrap_text(content, font, BUBBLE_TEXT_WIDTH)]
+    question, divider, reply = content[4:].partition("\n\nАриша: ")
+    rows = [("user", "Вы"), *wrap_text(question, font, BUBBLE_TEXT_WIDTH)]
+    if divider:
+        rows.extend(
+            ["", ("arise", "Arise"), *wrap_text(reply, font, BUBBLE_TEXT_WIDTH)]
+        )
+    return rows
 
 
 def wrap_text(text, font, width):
@@ -21,11 +33,7 @@ def wrap_text(text, font, width):
             parts = split_long_word(word, font, width)
             for part_index, part in enumerate(parts):
                 candidate = f"{current} {part}" if current else part
-                if (
-                    current
-                    and part_index == 0
-                    and font.measure(candidate) <= width
-                ):
+                if current and part_index == 0 and font.measure(candidate) <= width:
                     current = candidate
                 else:
                     if current:
@@ -78,9 +86,7 @@ def find_bubble_position(
 
     x = max(8, min(preferred_x, screen_width - width - 8))
     work_area_bottom = (
-        screen_height
-        if taskbar_top is None
-        else min(screen_height, taskbar_top)
+        screen_height if taskbar_top is None else min(screen_height, taskbar_top)
     )
     max_y = max(8, work_area_bottom - height - 8)
     y = max(8, min(preferred_y, max_y))

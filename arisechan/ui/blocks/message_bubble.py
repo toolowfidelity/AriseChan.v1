@@ -1,5 +1,8 @@
 import tkinter as tk
 
+from PIL import ImageTk
+
+from ..theme import ACCENT, INK, MUTED, SUB, Action, font, icon, plate
 from .base import FloatingBlock
 from .constants import (
     BUBBLE_COLORS,
@@ -74,13 +77,39 @@ class MessageBubbleBlock(FloatingBlock):
         )
         self.canvas.bind("<MouseWheel>", self._scroll)
         self.bind_drag(self.canvas)
-        self.add_close_button(
-            self.background,
-            x=self.body_right - 20,
-            y=0,
-            foreground="#d0c6d6",
-            active_foreground="#ffffff",
+        self.close_button = Action(
+            self.window,
+            self.body_right - 40,
+            11,
+            30,
+            30,
+            "",
+            self.close,
+            symbol="close",
+            fg=MUTED,
         )
+        self.copy_button = Action(
+            self.window,
+            self.body_right - 74,
+            11,
+            30,
+            30,
+            "",
+            self._copy,
+            symbol="copy",
+            fg=MUTED,
+        )
+        for button in (self.close_button, self.copy_button):
+            button.configure(bg=self.background)
+
+    def _copy(self):
+        text = self.content.partition("\n\nАриша: ")[2] or self.content.removeprefix(
+            "Ты: "
+        )
+        self.window.clipboard_clear()
+        self.window.clipboard_append(text)
+        self.copy_button.style(symbol="check", fg=ACCENT)
+        self.window.after(1200, lambda: self.copy_button.style(symbol="copy", fg=MUTED))
 
     def show_composer(self):
         if self.input_visible:
@@ -111,7 +140,7 @@ class MessageBubbleBlock(FloatingBlock):
         if end:
             step = -3 if event.delta > 0 else 3
             self.scroll_offset = max(0, min(end, self.scroll_offset + step))
-            self._draw_bubble()
+            self._draw_text()
 
     def update_content(self, content, lines, height):
         end = max(0, len(lines) - self.page_size)
@@ -122,8 +151,8 @@ class MessageBubbleBlock(FloatingBlock):
         height = min(height, self.max_height)
         self.content = content
         self.lines = lines
-        if self.message_height == height and len(lines) < self.page_size:
-            self.canvas.itemconfigure("bubble_text", text="\n".join(lines))
+        if self.message_height == height:
+            self._draw_text()
             return
         self.message_height = height
         self.height = height + (BUBBLE_INPUT_HEIGHT if self.input_visible else 0)
@@ -134,226 +163,108 @@ class MessageBubbleBlock(FloatingBlock):
     def _draw_bubble(self):
         self.canvas.delete("all")
         self.canvas.configure(width=self.width, height=self.height)
-        outline = BUBBLE_OUTLINE
-        body_left = self.body_left
-        body_right = self.body_right
-        body_top = 2
-        body_bottom = self.height - 2
-        radius = 24
-        center_y = self.message_height // 2
-        tail_top = center_y - 10
-        tail_bottom = center_y + 10
-        tail_tip = self.width - 1
-        tail_base = body_right
-        tail_points = (
-            (tail_base, tail_top),
-            (tail_tip, center_y),
-            (tail_base, tail_bottom),
-        )
+        w = self.body_right - self.body_left
+        panel = plate(w, self.height - 4, self.background, 18, BUBBLE_OUTLINE)
+        if self.window.tk.call("tk", "windowingsystem") == "win32":
+            # Win32 colour-key transparency cannot display translucent edge pixels.
+            panel = panel.copy()
+            panel.putalpha(
+                panel.getchannel("A").point(lambda v: 255 if v >= 128 else 0)
+            )
+        self.back = ImageTk.PhotoImage(panel, master=self.canvas)
+        self.canvas.create_image(self.body_left, 2, image=self.back, anchor="nw")
+        center = self.message_height // 2
+        edge = self.body_right - 1
         self.canvas.create_polygon(
-            *[value for point in tail_points for value in point],
+            edge,
+            center - 11,
+            self.width - 2,
+            center,
+            edge,
+            center + 11,
             fill=self.background,
-            outline="",
-            tags=("bubble_tail",),
-        )
-
-        self.canvas.create_rectangle(
-            body_left + radius,
-            body_top,
-            body_right - radius,
-            body_bottom,
-            fill=self.background,
-            outline="",
-            tags=("bubble_body_fill",),
-        )
-        self.canvas.create_rectangle(
-            body_left,
-            body_top + radius,
-            body_right,
-            body_bottom - radius,
-            fill=self.background,
-            outline="",
-            tags=("bubble_body_fill",),
-        )
-        for left, top in (
-            (body_left, body_top),
-            (body_right - radius * 2, body_top),
-            (body_left, body_bottom - radius * 2),
-            (body_right - radius * 2, body_bottom - radius * 2),
-        ):
-            self.canvas.create_oval(
-                left,
-                top,
-                left + radius * 2,
-                top + radius * 2,
-                fill=self.background,
-                outline="",
-                tags=("bubble_body_fill",),
-            )
-
-        arc_boxes = (
-            (body_left, body_top, body_left + radius * 2, body_top + radius * 2, 90),
-            (body_right - radius * 2, body_top, body_right, body_top + radius * 2, 0),
-            (
-                body_right - radius * 2,
-                body_bottom - radius * 2,
-                body_right,
-                body_bottom,
-                270,
-            ),
-            (
-                body_left,
-                body_bottom - radius * 2,
-                body_left + radius * 2,
-                body_bottom,
-                180,
-            ),
-        )
-        for x1, y1, x2, y2, start in arc_boxes:
-            self.canvas.create_arc(
-                x1,
-                y1,
-                x2,
-                y2,
-                start=start,
-                extent=90,
-                style=tk.ARC,
-                outline=outline,
-                width=2,
-                tags=("bubble_body_outline",),
-            )
-
-        self.canvas.create_line(
-            body_left + radius,
-            body_top,
-            body_right - radius,
-            body_top,
-            fill=outline,
-            width=2,
-            tags=("bubble_body_outline",),
         )
         self.canvas.create_line(
-            body_left + radius,
-            body_bottom,
-            body_right - radius,
-            body_bottom,
-            fill=outline,
-            width=2,
-            tags=("bubble_body_outline",),
+            edge,
+            center - 11,
+            self.width - 2,
+            center,
+            edge,
+            center + 11,
+            fill=BUBBLE_OUTLINE,
         )
-        for side_x, side_y1, side_y2 in (
-            (body_left, body_top + radius, body_bottom - radius),
-            (body_right, body_top + radius, body_bottom - radius),
+        self._draw_text()
+        if self.input_visible:
+            self._draw_input()
+
+    def _draw_text(self):
+        canvas = self.canvas
+        canvas.delete("bubble_text")
+        if not hasattr(self, "avatars"):
+            self.avatars = {
+                key: ImageTk.PhotoImage(icon(key, color, 18), master=canvas)
+                for key, color in (("user", SUB), ("arise", ACCENT))
+            }
+        line_height = self.app.message_font.metrics("linespace")
+        is_reply = ("arise", "Arise") in self.lines[: self.scroll_offset]
+        for index, row in enumerate(
+            self.lines[self.scroll_offset : self.scroll_offset + self.page_size]
         ):
-            if side_x == tail_base:
-                self.canvas.create_line(
-                    side_x,
-                    side_y1,
-                    side_x,
-                    tail_top,
-                    fill=outline,
-                    width=2,
-                    tags=("bubble_body_outline",),
-                )
-                self.canvas.create_line(
-                    side_x,
-                    tail_bottom,
-                    side_x,
-                    side_y2,
-                    fill=outline,
-                    width=2,
-                    tags=("bubble_body_outline",),
+            y = (44 if len(self.lines) > self.page_size else 27) + index * line_height
+            if isinstance(row, tuple):
+                key, title = row
+                is_reply = key == "arise"
+                canvas.create_image(31, y, image=self.avatars[key], tags="bubble_text")
+                canvas.create_text(
+                    49,
+                    y,
+                    text=title,
+                    anchor="w",
+                    fill=ACCENT if is_reply else SUB,
+                    font=font(14, True),
+                    tags="bubble_text",
                 )
             else:
-                self.canvas.create_line(
-                    side_x,
-                    side_y1,
-                    side_x,
-                    side_y2,
-                    fill=outline,
-                    width=2,
-                    tags=("bubble_body_outline",),
+                canvas.create_text(
+                    22,
+                    y + 4,
+                    text=row,
+                    anchor="w",
+                    fill=self.foreground if is_reply else SUB,
+                    font=self.app.message_font,
+                    tags="bubble_text",
                 )
-        self.canvas.create_line(
-            tail_base,
-            tail_top,
-            tail_tip,
-            center_y,
-            fill=outline,
-            width=2,
-            capstyle=tk.ROUND,
-            tags=("bubble_tail_outline",),
-        )
-        self.canvas.create_line(
-            tail_base,
-            tail_bottom,
-            tail_tip,
-            center_y,
-            fill=outline,
-            width=2,
-            capstyle=tk.ROUND,
-            tags=("bubble_tail_outline",),
-        )
-
         if len(self.lines) > self.page_size:
             first = self.scroll_offset + 1
             last = self.scroll_offset + self.page_size
-            self.canvas.create_text(
-                (body_left + body_right) // 2,
-                self.message_height - 12,
-                text=f"↕  {first}–{last} / {len(self.lines)}",
-                fill="#c891b8",
-                font=("Segoe UI", 8),
+            canvas.create_text(
+                22,
+                24,
+                text=f"Строки {first}–{last} из {len(self.lines)}",
+                anchor="w",
+                fill=MUTED,
+                font=font(12),
+                tags="bubble_text",
             )
-        centered_text = self.role == "welcome"
-        self.canvas.create_text(
-            (body_left + body_right) // 2 if centered_text else body_left + 24,
-            center_y,
-            text="\n".join(
-                self.lines[self.scroll_offset : self.scroll_offset + self.page_size]
-            ),
-            width=body_right - body_left - 48,
-            anchor="center" if centered_text else "w",
-            justify="center" if centered_text else "left",
-            fill=self.foreground,
-            font=self.app.message_font,
-            tags=("bubble_text",),
-        )
-        if self.input_visible:
-            self.canvas.create_line(
-                body_left + 16,
-                self.message_height + 2,
-                body_right - 16,
-                self.message_height + 2,
-                fill=outline,
-                width=1,
-            )
-            self._draw_input()
-
-        if self.close_button:
-            self.close_button.place_configure(
-                x=body_right - 20,
-                y=0,
-                width=20,
-                height=20,
-            )
-            self.close_button.lift()
 
     def _draw_input(self):
         if self.input_frame is not None:
-            self.input_frame.place_configure(y=self.message_height + 10)
+            self.input_frame.place_configure(y=self.message_height + 1)
             return
-        self.input_frame = tk.Frame(
-            self.canvas,
-            bg=COMPOSER_BACKGROUND,
-            highlightbackground="#675a70",
-            highlightthickness=1,
+        self.input_frame = tk.Frame(self.canvas, bg=self.background)
+        width = self.body_right - self.body_left - 24
+        self.input_back = ImageTk.PhotoImage(
+            plate(width, 44, COMPOSER_BACKGROUND, 11, BUBBLE_OUTLINE),
+            master=self.canvas,
         )
+        tk.Label(
+            self.input_frame, image=self.input_back, bd=0, bg=self.background
+        ).place(x=0, y=0)
         self.input_frame.place(
             x=self.body_left + 12,
-            y=self.message_height + 10,
+            y=self.message_height + 1,
             width=self.body_right - self.body_left - 24,
-            height=42,
+            height=44,
         )
         self.entry = tk.Entry(
             self.input_frame,
@@ -362,23 +273,26 @@ class MessageBubbleBlock(FloatingBlock):
             insertbackground=COMPOSER_FOREGROUND,
             relief="flat",
             borderwidth=0,
-            font=("Segoe UI", 9),
+            highlightthickness=0,
+            selectbackground="#413e61",
+            font=font(15),
         )
-        self.entry.pack(side="left", fill="both", expand=True, padx=(6, 2), pady=4)
+        self.entry.place(x=12, y=7, width=width - 66, height=30)
         self.entry.bind(
             "<Return>",
             lambda _event: self.app.submit_message(self.entry.get()),
         )
-        tk.Button(
+        self.send_button = Action(
             self.input_frame,
-            text="➤",
-            command=lambda: self.app.submit_message(self.entry.get()),
-            bg=COMPOSER_ACCENT,
-            fg="#2d2431",
-            activebackground="#d8a6ca",
-            relief="flat",
-            borderwidth=0,
-            font=("Segoe UI", 9, "bold"),
-            cursor="hand2",
-            padx=7,
-        ).pack(side="right", fill="y", padx=4, pady=4)
+            width - 40,
+            5,
+            34,
+            34,
+            "",
+            lambda: self.app.submit_message(self.entry.get()),
+            symbol="send",
+            fill=COMPOSER_ACCENT,
+            fg=INK,
+            hover="#d2ccff",
+        )
+        self.send_button.configure(bg=COMPOSER_BACKGROUND)
