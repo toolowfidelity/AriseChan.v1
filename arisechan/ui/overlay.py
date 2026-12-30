@@ -425,9 +425,9 @@ class AriseOverlay:
         try:
             answer = OllamaClient(model, num_predict=num_predict).reply(messages)
         except OllamaError as error:
-            self.responses.put((None, str(error), user_message))
+            self.responses.put((None, str(error), user_message, "Ollama"))
         else:
-            self.responses.put((answer, None, user_message))
+            self.responses.put((answer, None, user_message, "Ollama"))
 
     def _handle_motion_command(self, message, command: MotionCommand):
         turn_bubble = self._start_turn_bubble(message)
@@ -573,30 +573,30 @@ class AriseOverlay:
         try:
             answer = OpenAIClient(api_key).reply(messages)
         except OpenAIError as error:
-            self.responses.put((None, str(error), user_message))
+            self.responses.put((None, str(error), user_message, "OpenAI"))
         else:
-            self.responses.put((answer, None, user_message))
+            self.responses.put((answer, None, user_message, "OpenAI"))
 
     def _poll_responses(self):
         while True:
             try:
-                answer, error, user_message = self.responses.get_nowait()
+                answer, error, user_message, provider = self.responses.get_nowait()
             except queue.Empty:
                 break
-            self._finish_response(answer, error, user_message)
+            self._finish_response(answer, error, user_message, provider)
         self.root.after(100, self._poll_responses)
 
-    def _finish_response(self, answer, error, user_message):
+    def _finish_response(self, answer, error, user_message, provider):
         self.is_responding = False
         turn_bubble = self.pending_turn_bubble
         self.pending_turn_bubble = None
         if error:
-            provider = "Ollama" if self.ai_provider == "ollama" else "OpenAI"
+            local_answer = reply_to(user_message)
             response = (
                 f"Запрос к {provider} не выполнен: {error}\n\n"
-                f"Пока отвечаю локально:\n\n{reply_to(user_message)}"
+                f"Пока отвечаю локально:\n\n{local_answer}"
             )
-            self._record_message("assistant", response)
+            self._record_message("assistant", local_answer)
             self._update_turn_bubble(turn_bubble, user_message, response)
             self._set_status(f"Локальный режим · ошибка {provider}")
         else:

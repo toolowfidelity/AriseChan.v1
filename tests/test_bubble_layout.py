@@ -230,6 +230,7 @@ class BubbleLayoutTests(unittest.TestCase):
     def test_local_turn_updates_its_original_bubble(self):
         overlay = AriseOverlay.__new__(AriseOverlay)
         overlay.is_responding = False
+        overlay.ai_provider = "openai"
         overlay.composer_anchor = None
         overlay.history = []
         overlay.character_block = None

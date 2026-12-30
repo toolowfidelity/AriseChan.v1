@@ -1,7 +1,8 @@
 """Client for a locally running Ollama server."""
 
 import json
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -70,7 +71,7 @@ class OllamaClient:
             raise OllamaError(
                 f"Ollama вернул ошибку {error.code}: {detail}"
             ) from error
-        except (URLError, TimeoutError) as error:
+        except (OSError, HTTPException) as error:
             raise OllamaError(
                 "Не удалось подключиться к локальному Ollama. "
                 "Проверь, что Ollama запущена."
@@ -92,6 +93,6 @@ class OllamaClient:
         try:
             payload = json.loads(error.read().decode("utf-8"))
             detail = payload.get("error")
-        except (AttributeError, UnicodeDecodeError, json.JSONDecodeError):
+        except (AttributeError, UnicodeDecodeError, json.JSONDecodeError, OSError, HTTPException):
             detail = None
         return detail or str(error.reason)

@@ -1,7 +1,8 @@
 """OpenAI chat-completions API client."""
 
 import json
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -43,7 +44,7 @@ class OpenAIClient:
             raise OpenAIError(
                 f"OpenAI API вернул ошибку {error.code}: {detail}"
             ) from error
-        except (URLError, TimeoutError) as error:
+        except (OSError, HTTPException) as error:
             raise OpenAIError(
                 f"Не удалось подключиться к OpenAI API: {error}"
             ) from error
@@ -64,6 +65,6 @@ class OpenAIClient:
         try:
             payload = json.loads(error.read().decode("utf-8"))
             detail = payload.get("error", {}).get("message")
-        except (AttributeError, UnicodeDecodeError, json.JSONDecodeError):
+        except (AttributeError, UnicodeDecodeError, json.JSONDecodeError, OSError, HTTPException):
             detail = None
         return detail or str(error.reason)
